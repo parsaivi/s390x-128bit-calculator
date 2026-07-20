@@ -1,3 +1,8 @@
+# 128-bit signed calculator for IBM z/Architecture (s390x).
+# z/Architecture registers are 64-bit, so each 128-bit value is carried
+# as a (high, low) GPR/quadword pair; the macros below wrap the standard
+# ELF s390x calling convention used to call libc's printf/scanf.
+
 .macro enter size
     stmg    %r4, %r15, 32(%r15)
     lay     %r15, -(160+\size)(%r15)
@@ -23,15 +28,6 @@
     leave   0
 .endm
 
-.macro read_long    # Input is in r2
-    enter   8
-    larl    %r2, rif
-    lay     %r3, 160(%r15)
-    call    scanf
-    lg      %r2, 160(%r15)
-    leave   8
-.endm
-
 .macro read_string label    # Input is stored in the label
     enter   0
     larl    %r2, rsf
@@ -48,15 +44,6 @@
     leave   0
 .endm
 
-.macro read_char    # Input is in r2
-    enter   8
-    larl    %r2, rcf
-    lay     %r3, 167(%r15)
-    call    scanf
-    lb      %r2, 167(%r15)
-    leave   8
-.endm
-
 .macro print_char    # Output is in r3
     enter   0
     larl    %r2, pcf
@@ -66,20 +53,14 @@
 
 .data
     .align 8
-    rif:    .asciz  "%ld"
-    .align 8
     pif:    .asciz  "%ld"
     .align 8
     rsf:    .asciz  "%s"
     .align 8
     psf:    .asciz  "%s"
     .align 8
-    rcf:    .asciz  "%c"
-    .align 8
     pcf:    .asciz  "%c"
 
-    .align 8
-    result_msg: .asciz "Result: "
     .align 8
     low_bits_msg: .asciz "Low  Bits: "
     .align 8
@@ -98,7 +79,8 @@
     rem_msg: .asciz "remainder = "
 
     .align 8
-    buffer: .space 100  
+    buffer: .space 100
+    .align 8
     low_store: .quad 0
     high_store: .quad 0  
     sign: .quad 0
@@ -118,17 +100,10 @@
     REMHI: .quad 0
 
     INST: .quad 0
-    flag: .quad 0
 
     remainder: .quad 0
-    ar3: .quad 0
-    ar2: .quad 0
     .align 8
-    output: .space 100      
-    ten: .quad 10        
-
-    prompt: .asciz "Enter a decimal number: "
-    
+    output: .space 100
 
 .text
 .global main
@@ -361,9 +336,6 @@ check_instruction:
     llgc %r4, 0(%r2)
     stgrl %r4, INST
 
-    # lgr %r3, %r4
-    # print_char
-
     leave 8
     ret
 main:
@@ -376,6 +348,8 @@ main2:
 
     # If input = 'exit' return
     call check_exit
+    cghi %r2, 0
+    je quit
 
     call read_decimal
 
@@ -391,6 +365,8 @@ main2:
 
     # If input = 'exit' return
     call check_exit
+    cghi %r2, 0
+    je quit
 
     call check_instruction
     
@@ -399,6 +375,8 @@ main2:
 
     # If input = 'exit' return
     call check_exit
+    cghi %r2, 0
+    je quit
 
     call read_decimal
 
@@ -433,7 +411,7 @@ print_rem:
     print_string rem_msg
     lgrl %r2, REMHI
     lgrl %r3, REMLO
-    lgrl %r4, RESSI
+    lgrl %r4, NUM1SI    # remainder takes the dividend's sign, not the quotient's
     stgrl %r2, high_store
     stgrl %r3, low_store
     stgrl %r4, sign
@@ -477,6 +455,10 @@ print_unsigned:
     leave 32
     j main2
 
+quit:
+    leave 32
+    ret
+
 check_exit:
     enter 8
 
@@ -498,7 +480,7 @@ check_exit:
     chi     %r3, 't'
     jne     not_exit
     
-    leave 200
+    leave 8
     xgr %r2, %r2
     ret
 
@@ -548,7 +530,8 @@ check_sign_sum_A_g_B:
     cgr %r4,%r5
     jl SUB
 
-    stgrl %r5,RESSI
+    # A has the larger magnitude, so the result keeps A's sign (r4) here too.
+    stgrl %r4,RESSI
     cgr %r4,%r5
     jh SUB
 
@@ -576,7 +559,8 @@ check_sign_sum_A_l_B:
     cgr %r4,%r5
     jl SUB
 
-    stgrl %r4,RESSI
+    # B has the larger magnitude here, so the result keeps B's sign (r5).
+    stgrl %r5,RESSI
     cgr %r4,%r5
     jh SUB
 
@@ -593,7 +577,6 @@ SUM:
     srlg %r12,%r4,63
     lgfi %r13,-1
     xgr %r12,%r13
-    # nogrk %r12,%r12,%r12
     xgr %r10,%r11
     ngr %r10,%r12
     lgfi %r12,1
@@ -711,8 +694,6 @@ FOR64BITHI:
     cgfi %r8,0
     jl INITSECFOR
 
-    
-    lghi %r13,63
     srlg %r11,%r9, 63
     sllg %r9, %r9, 1
     sllg %r10, %r10, 1
@@ -763,11 +744,6 @@ FOR64BITLO:
     cgfi %r8,0
     jl DONEDIV
 
-    # lgfi %r3,1
-    # print_long
-
-
-    lghi %r13,63
     srlg %r11,%r9, 63
     sllg %r9, %r9, 1
     sllg %r10, %r10, 1
@@ -776,15 +752,7 @@ FOR64BITLO:
     srlg %r11,%r4,0(%r8)
     lghi %r12,1
     ngr %r11 , %r12
-    # lgr %r3 , %r11
-    # print_long
     ogr %r9,%r11
-
-    # stgrl %r10,REMHI 
-    # stgrl %r9,REMLO
-
-    # lgr %r3,%r9
-    # print_long
 
     cgr %r7,%r10
     je checklo1
@@ -819,15 +787,3 @@ DONEDIV:
     stgrl %r9,REMLO
     leave 0
     ret
-
-
-
-
-
-
-
-
-
-
-
-
